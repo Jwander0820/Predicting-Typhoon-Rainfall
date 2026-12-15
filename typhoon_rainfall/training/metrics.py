@@ -1,15 +1,17 @@
-"""Segmentation metrics used during training.
+"""Segmentation metrics used during training (PyTorch).
 
 The metric names intentionally mirror the historical notebook names because
-the training callback monitors `val__RMSE`. Please be careful when renaming
-these closures, as it can change history CSV columns and checkpoint behavior.
+the checkpoint rule monitors `val__RMSE` and history CSV columns use them.
+Each closure takes ``(y_true, y_pred)`` = (one-hot targets, softmax
+probabilities) in NCHW layout and returns a scalar tensor.
 """
 
 from __future__ import annotations
 
-import tensorflow as tf
+import torch
 
 SMOOTH = 1.0
+LAND_PIXELS = 4700  # 論文本島格點數；RMSE 分母沿用原始定義
 
 
 def Iou_score(smooth: float = SMOOTH, threhold: float = 0.5):
@@ -17,10 +19,9 @@ def Iou_score(smooth: float = SMOOTH, threhold: float = 0.5):
     del threhold
 
     def _Iou_score(y_true, y_pred):
-        intersection = tf.reduce_sum(y_true * y_pred, axis=[1, 2])
-        union = tf.reduce_sum(y_true + y_pred, axis=[1, 2]) - intersection
-        score = (intersection + smooth) / (union + smooth)
-        return tf.reduce_mean(score, axis=[0, 1])
+        intersection = (y_true * y_pred).sum(dim=(2, 3))
+        union = (y_true + y_pred).sum(dim=(2, 3)) - intersection
+        return ((intersection + smooth) / (union + smooth)).mean()
 
     return _Iou_score
 
@@ -30,13 +31,13 @@ def f_score(beta: float = 1.0, smooth: float = SMOOTH, threhold: float = 0.5):
     del threhold
 
     def _f_score(y_true, y_pred):
-        tp = tf.reduce_sum(y_true * y_pred, axis=[1, 2])
-        fp = tf.reduce_sum(y_pred, axis=[1, 2]) - tp
-        fn = tf.reduce_sum(y_true, axis=[1, 2]) - tp
+        tp = (y_true * y_pred).sum(dim=(2, 3))
+        fp = y_pred.sum(dim=(2, 3)) - tp
+        fn = y_true.sum(dim=(2, 3)) - tp
         score = ((1 + beta**2) * tp + smooth) / (
             (1 + beta**2) * tp + beta**2 * fn + fp + smooth
         )
-        return tf.reduce_mean(score, axis=[0, 1])
+        return score.mean()
 
     return _f_score
 
@@ -46,10 +47,9 @@ def precision(smooth: float = SMOOTH, threhold: float = 0.5):
     del threhold
 
     def metric_precision(y_true, y_pred):
-        tp = tf.reduce_sum(y_true * y_pred, axis=[1, 2])
-        fp = tf.reduce_sum(y_pred, axis=[1, 2]) - tp
-        score = (tp + smooth) / (tp + fp + smooth)
-        return tf.reduce_mean(score, axis=[0, 1])
+        tp = (y_true * y_pred).sum(dim=(2, 3))
+        fp = y_pred.sum(dim=(2, 3)) - tp
+        return ((tp + smooth) / (tp + fp + smooth)).mean()
 
     return metric_precision
 
@@ -59,12 +59,19 @@ def recall(smooth: float = SMOOTH, threhold: float = 0.5):
     del threhold
 
     def metric_recall(y_true, y_pred):
-        tp = tf.reduce_sum(y_true * y_pred, axis=[1, 2])
-        fn = tf.reduce_sum(y_true, axis=[1, 2]) - tp
-        score = (tp + smooth) / (tp + fn + smooth)
-        return tf.reduce_mean(score, axis=[0, 1])
+        tp = (y_true * y_pred).sum(dim=(2, 3))
+        fn = y_true.sum(dim=(2, 3)) - tp
+        return ((tp + smooth) / (tp + fn + smooth)).mean()
 
     return metric_recall
+
+
+def categorical_accuracy():
+    """Keras CategoricalAccuracy equivalent, named `acc` as in training history."""
+    def acc(y_true, y_pred):
+        return (y_true.argmax(dim=1) == y_pred.argmax(dim=1)).float().mean()
+
+    return acc
 
 
 def mean_RMSE(smooth: float = SMOOTH, threhold: float = 0.5):
@@ -72,10 +79,10 @@ def mean_RMSE(smooth: float = SMOOTH, threhold: float = 0.5):
     del smooth, threhold
 
     def _RMSE(y_true, y_pred):
-        pred_labels = tf.argmax(y_pred, axis=-1)
-        true_labels = tf.argmax(y_true, axis=-1)
-        rmse = (tf.reduce_sum((pred_labels - true_labels) ** 2, axis=[1, 2]) / 4700) ** 0.5
-        return tf.reduce_mean(rmse * 1.0)
+        pred_labels = y_pred.argmax(dim=1)
+        true_labels = y_true.argmax(dim=1)
+        squared = ((pred_labels - true_labels) ** 2).sum(dim=(1, 2)).double()
+        return (squared / LAND_PIXELS).sqrt().mean()
 
     return _RMSE
 
@@ -86,9 +93,8 @@ def blank_RMSE(smooth: float = SMOOTH, threhold: float = 0.5):
 
     def _blank(y_true, y_pred):
         del y_pred
-        true_labels = tf.argmax(y_true, axis=-1)
-        rmse = (tf.reduce_sum(true_labels**2, axis=[1, 2]) / 4700) ** 0.5
-        return tf.reduce_mean(rmse * 1.0)
+        true_labels = y_true.argmax(dim=1)
+        return ((true_labels**2).sum(dim=(1, 2)).double() / LAND_PIXELS).sqrt().mean()
 
     _blank.__name__ = "_blank"
     return _blank
@@ -96,14 +102,12 @@ def blank_RMSE(smooth: float = SMOOTH, threhold: float = 0.5):
 
 def default_metrics():
     """Return the standard metric list used by training."""
-    from tensorflow.keras.metrics import CategoricalAccuracy
-
     return [
         Iou_score(),
         f_score(),
         precision(),
         recall(),
-        CategoricalAccuracy(name="acc"),
+        categorical_accuracy(),
         mean_RMSE(),
         blank_RMSE(),
     ]
