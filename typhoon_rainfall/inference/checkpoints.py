@@ -1,7 +1,8 @@
 """Checkpoint selection rules.
 
-The project historically saved weights as `{model}_val_min_RMSE.h5`.
-These helpers use that named file or an explicit path. Missing weights never
+Weights are saved as `{model}_val_min_RMSE.pt` (PyTorch state_dict). The
+TensorFlow era used the same stem with `.h5`; convert such files with
+`tools/convert_keras_h5.py`. These helpers use the named file or an explicit path. Missing weights never
 fall back to an unrelated model just because its file was modified recently.
 """
 
@@ -10,10 +11,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+CHECKPOINT_SUFFIX = ".pt"
+
 
 def preferred_checkpoint_path(checkpoint_dir: Path, model_name: str) -> Path:
     """Return the conventional best-checkpoint filename for a model."""
-    return checkpoint_dir / f"{model_name}_val_min_RMSE.h5"
+    return checkpoint_dir / f"{model_name}_val_min_RMSE{CHECKPOINT_SUFFIX}"
 
 
 def resolve_checkpoint(

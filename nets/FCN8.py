@@ -1,48 +1,57 @@
-from tensorflow.keras.layers import *
-from tensorflow.keras.models import *
+"""FCN-8s with a VGG16 encoder (PyTorch).
+
+輸入長寬必須能被32整除，因為做了五次2x2 max pooling。
+輸出為各類別 logits（NCHW），未經 softmax。
+"""
+
+from __future__ import annotations
+
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+from nets.layers import Conv2dSame, init_conv
 
 
+def _transpose(in_channels: int, out_channels: int, factor: int) -> nn.ConvTranspose2d:
+    layer = nn.ConvTranspose2d(in_channels, out_channels, kernel_size=factor, stride=factor, bias=False)
+    return init_conv(layer)
 
-def FCN8(input_shape=(256,256,3), num_classes=2):
-    ## input_height and width must be devisible by 32 because maxpooling with filter size = (2,2) is operated 5 times,
-    ## which makes the input_height and width 2^5 = 32 times smaller
-#     assert input_height%32 == 0
-#     assert input_width%32 == 0
-    IMAGE_ORDERING =  "channels_last"  #字符串輸入中尺寸的順序(與默認相同)
 
-    inputs =Input(input_shape) ## Assume 224,224,3
+class FCN8Net(nn.Module):
+    def __init__(self, in_channels: int, num_classes: int) -> None:
+        super().__init__()
+        widths = ((64, 2), (128, 2), (256, 3), (512, 3), (512, 3))
+        channels = in_channels
+        for block_index, (filters, count) in enumerate(widths, start=1):
+            for conv_index in range(1, count + 1):
+                self.add_module(f"block{block_index}_conv{conv_index}", Conv2dSame(channels, filters, 3))
+                channels = filters
+        n = 4096
+        self.conv6 = Conv2dSame(512, n, 7)
+        self.conv7 = Conv2dSame(n, n, 1)
+        self.conv7_up4 = _transpose(n, num_classes, 4)
+        self.pool4_11 = Conv2dSame(512, num_classes, 1)
+        self.pool4_up2 = _transpose(num_classes, num_classes, 2)
+        self.pool3_11 = Conv2dSame(256, num_classes, 1)
+        self.output_up8 = _transpose(num_classes, num_classes, 8)
+        self.widths = widths
 
-    x = Conv2D(64, (3, 3), activation='relu', padding='same', name='block1_conv1', data_format=IMAGE_ORDERING )(inputs)
-    x = Conv2D(64, (3, 3), activation='relu', padding='same', name='block1_conv2', data_format=IMAGE_ORDERING )(x)
-    x = MaxPooling2D((2, 2), strides=(2, 2), name='block1_pool', data_format=IMAGE_ORDERING )(x)
-    f1 = x
-    x = Conv2D(128, (3, 3), activation='relu', padding='same', name='block2_conv1', data_format=IMAGE_ORDERING )(x)
-    x = Conv2D(128, (3, 3), activation='relu', padding='same', name='block2_conv2', data_format=IMAGE_ORDERING )(x)
-    x = MaxPooling2D((2, 2), strides=(2, 2), name='block2_pool', data_format=IMAGE_ORDERING )(x)
-    f2 = x
-    x = Conv2D(256, (3, 3), activation='relu', padding='same', name='block3_conv1', data_format=IMAGE_ORDERING )(x)
-    x = Conv2D(256, (3, 3), activation='relu', padding='same', name='block3_conv2', data_format=IMAGE_ORDERING )(x)
-    x = Conv2D(256, (3, 3), activation='relu', padding='same', name='block3_conv3', data_format=IMAGE_ORDERING )(x)
-    x = MaxPooling2D((2, 2), strides=(2, 2), name='block3_pool', data_format=IMAGE_ORDERING )(x)
-    pool3 = x
-    x = Conv2D(512, (3, 3), activation='relu', padding='same', name='block4_conv1', data_format=IMAGE_ORDERING )(x)
-    x = Conv2D(512, (3, 3), activation='relu', padding='same', name='block4_conv2', data_format=IMAGE_ORDERING )(x)
-    x = Conv2D(512, (3, 3), activation='relu', padding='same', name='block4_conv3', data_format=IMAGE_ORDERING )(x)
-    pool4 = MaxPooling2D((2, 2), strides=(2, 2), name='block4_pool', data_format=IMAGE_ORDERING )(x)## (None, 14, 14, 512) 
-    x = Conv2D(512, (3, 3), activation='relu', padding='same', name='block5_conv1', data_format=IMAGE_ORDERING )(pool4)
-    x = Conv2D(512, (3, 3), activation='relu', padding='same', name='block5_conv2', data_format=IMAGE_ORDERING )(x)
-    x = Conv2D(512, (3, 3), activation='relu', padding='same', name='block5_conv3', data_format=IMAGE_ORDERING )(x)
-    pool5 = MaxPooling2D((2, 2), strides=(2, 2), name='block5_pool', data_format=IMAGE_ORDERING )(x)## (None, 7, 7, 512)
-    n = 4096
-    o = ( Conv2D( n , ( 7 , 7 ) , activation='relu' , padding='same', name="conv6", data_format=IMAGE_ORDERING))(pool5)
-    conv7 = ( Conv2D( n , ( 1 , 1 ) , activation='relu' , padding='same', name="conv7", data_format=IMAGE_ORDERING))(o)
-    conv7_4 = Conv2DTranspose( num_classes , kernel_size=(4,4) ,  strides=(4,4) , use_bias=False, data_format=IMAGE_ORDERING )(conv7)
-    pool411 = ( Conv2D( num_classes , ( 1 , 1 ) , activation='relu' , padding='same', name="pool4_11", data_format=IMAGE_ORDERING))(pool4)
-    pool411_2 = (Conv2DTranspose( num_classes , kernel_size=(2,2) ,  strides=(2,2) , use_bias=False, data_format=IMAGE_ORDERING ))(pool411)
-    pool311 = ( Conv2D( num_classes , ( 1 , 1 ) , activation='relu' , padding='same', name="pool3_11", data_format=IMAGE_ORDERING))(pool3)
-    o = Add(name="add")([pool411_2, pool311, conv7_4 ])
-    o = Conv2DTranspose( num_classes , kernel_size=(8,8) ,  strides=(8,8) , use_bias=False, data_format=IMAGE_ORDERING )(o)
-    o = (Activation('softmax'))(o)
-    
-    model = Model(inputs = inputs, outputs = o)
-    return model
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        pools = []
+        for block_index, (_, count) in enumerate(self.widths, start=1):
+            for conv_index in range(1, count + 1):
+                x = F.relu(getattr(self, f"block{block_index}_conv{conv_index}")(x))
+            x = F.max_pool2d(x, 2, 2)
+            pools.append(x)
+        pool3, pool4, pool5 = pools[2], pools[3], pools[4]
+        o = F.relu(self.conv6(pool5))
+        conv7 = F.relu(self.conv7(o))
+        conv7_4 = self.conv7_up4(conv7)
+        pool411_2 = self.pool4_up2(F.relu(self.pool4_11(pool4)))
+        pool311 = F.relu(self.pool3_11(pool3))
+        return self.output_up8(pool411_2 + pool311 + conv7_4)
+
+
+def FCN8(input_shape=(256, 256, 3), num_classes=2):
+    return FCN8Net(int(input_shape[-1]), num_classes)

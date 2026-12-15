@@ -1,10 +1,14 @@
-from tensorflow.keras import layers
-from tensorflow.keras.activations import relu
-from tensorflow.keras.layers import (Activation, Add, BatchNormalization,
-                                     Concatenate, Conv2D, DepthwiseConv2D,
-                                     Dropout, GlobalAveragePooling2D, Input,
-                                     Lambda, ZeroPadding2D)
-from tensorflow.keras.models import Model
+"""MobileNetV2 encoder for PSPNet (PyTorch, Keras-compatible numerics)."""
+
+from __future__ import annotations
+
+from typing import Tuple
+
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+from nets.layers import Conv2dSame, keras_batch_norm
 
 
 def _make_divisible(v, divisor, min_value=None):
@@ -15,130 +19,82 @@ def _make_divisible(v, divisor, min_value=None):
         new_v += divisor
     return new_v
 
-def relu6(x):
-    return relu(x, max_value=6)
 
-def _inverted_res_block(inputs, expansion, stride, alpha, filters, block_id, skip_connection, rate=1):
-    in_channels = int(inputs.shape[-1])
-    pointwise_filters = _make_divisible(int(filters * alpha), 8)
-    prefix = 'expanded_conv_{}_'.format(block_id)
+def _bn(channels: int) -> nn.BatchNorm2d:
+    return keras_batch_norm(channels, epsilon=1e-3, momentum=0.999)
 
-    x = inputs
 
-    #----------------------------------------------------#
-    #   利用1x1 卷積根據輸入進來的通道樹進行通道數上升
-    #----------------------------------------------------#
-    if block_id:
-        x = Conv2D(expansion * in_channels, kernel_size=1, padding='same',
-                   use_bias=False, activation=None,
-                   name=prefix + 'expand')(x)
-        x = BatchNormalization(epsilon=1e-3, momentum=0.999,
-                               name=prefix + 'expand_BN')(x)
-        x = Activation(relu6, name=prefix + 'expand_relu')(x)
-    else:
-        prefix = 'expanded_conv_'
+class InvertedResidual(nn.Module):
+    def __init__(self, in_channels, expansion, stride, alpha, filters, block_id, skip_connection, rate=1):
+        super().__init__()
+        pointwise_filters = _make_divisible(int(filters * alpha), 8)
+        self.has_expand = bool(block_id)
+        hidden = expansion * in_channels if self.has_expand else in_channels
+        if self.has_expand:
+            self.expand = Conv2dSame(in_channels, hidden, 1, bias=False)
+            self.expand_BN = _bn(hidden)
+        self.depthwise = Conv2dSame(hidden, hidden, 3, stride=stride, dilation=rate, groups=hidden, bias=False)
+        self.depthwise_BN = _bn(hidden)
+        self.project = Conv2dSame(hidden, pointwise_filters, 1, bias=False)
+        self.project_BN = _bn(pointwise_filters)
+        self.skip_connection = skip_connection
+        self.out_channels = pointwise_filters
 
-    #----------------------------------------------------#
-    #   利用深度可分離卷積進行特徵提取
-    #----------------------------------------------------#
-    x = DepthwiseConv2D(kernel_size=3, strides=stride, activation=None,
-                        use_bias=False, padding='same', dilation_rate=(rate, rate),
-                        name=prefix + 'depthwise')(x)
-    x = BatchNormalization(epsilon=1e-3, momentum=0.999,name=prefix + 'depthwise_BN')(x)
-    x = Activation(relu6, name=prefix + 'depthwise_relu')(x)
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        x = inputs
+        if self.has_expand:
+            x = F.relu6(self.expand_BN(self.expand(x)))
+        x = F.relu6(self.depthwise_BN(self.depthwise(x)))
+        x = self.project_BN(self.project(x))
+        return inputs + x if self.skip_connection else x
 
-    #----------------------------------------------------#
-    #   利用1x1的卷積進行通道數的下降
-    #----------------------------------------------------#
-    x = Conv2D(pointwise_filters,
-               kernel_size=1, padding='same', use_bias=False, activation=None,
-               name=prefix + 'project')(x)
-    x = BatchNormalization(epsilon=1e-3, momentum=0.999, name=prefix + 'project_BN')(x)
 
-    #----------------------------------------------------#
-    #   添加殘差邊
-    #----------------------------------------------------#
-    if skip_connection:
-        return Add(name=prefix + 'add')([inputs, x])
-    return x
+class MobileNetV2Encoder(nn.Module):
+    """Return (f4, f5): auxiliary-branch feature and main feature."""
 
-def get_mobilenet_encoder(inputs_size, downsample_factor=8):
-    if downsample_factor == 16:
-        block4_dilation = 1
-        block5_dilation = 2
-        block4_stride = 2
-    elif downsample_factor == 8:
-        block4_dilation = 2
-        block5_dilation = 4
-        block4_stride = 1
-    else:
-        raise ValueError('Unsupported factor - `{}`, Use 8 or 16.'.format(downsample_factor))
-    
-    # 473,473,3
-    inputs = Input(shape=inputs_size)
+    def __init__(self, in_channels: int, downsample_factor: int = 8) -> None:
+        super().__init__()
+        if downsample_factor == 16:
+            block4_dilation, block5_dilation, block4_stride = 1, 2, 2
+        elif downsample_factor == 8:
+            block4_dilation, block5_dilation, block4_stride = 2, 4, 1
+        else:
+            raise ValueError('Unsupported factor - `{}`, Use 8 or 16.'.format(downsample_factor))
+        alpha = 1.0
+        first_block_filters = _make_divisible(32 * alpha, 8)
+        self.Conv = Conv2dSame(in_channels, first_block_filters, 3, stride=2, bias=False)
+        self.Conv_BN = _bn(first_block_filters)
+        # (filters, stride, expansion, skip, rate)
+        specs = [
+            (16, 1, 1, False, 1),
+            (24, 2, 6, False, 1), (24, 1, 6, True, 1),
+            (32, 2, 6, False, 1), (32, 1, 6, True, 1), (32, 1, 6, True, 1),
+            (64, block4_stride, 6, False, 1), (64, 1, 6, True, block4_dilation),
+            (64, 1, 6, True, block4_dilation), (64, 1, 6, True, block4_dilation),
+            (96, 1, 6, False, block4_dilation), (96, 1, 6, True, block4_dilation),
+            (96, 1, 6, True, block4_dilation),
+            (160, 1, 6, False, block4_dilation), (160, 1, 6, True, block5_dilation),
+            (160, 1, 6, True, block5_dilation),
+            (320, 1, 6, False, block5_dilation),
+        ]
+        blocks = []
+        channels = first_block_filters
+        for block_id, (filters, stride, expansion, skip, rate) in enumerate(specs):
+            block = InvertedResidual(channels, expansion, stride, alpha, filters, block_id, skip, rate)
+            blocks.append(block)
+            channels = block.out_channels
+        self.blocks = nn.ModuleList(blocks)
+        self.aux_index = 12  # 輔助分支訓練：第12個block之後
 
-    alpha=1.0
-    first_block_filters = _make_divisible(32 * alpha, 8)
+    def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        x = F.relu6(self.Conv_BN(self.Conv(x)))
+        f4 = None
+        for index, block in enumerate(self.blocks):
+            x = block(x)
+            if index == self.aux_index:
+                f4 = x
+        return f4, x
 
-    # 473,473,3 -> 237,237,32
-    x = Conv2D(first_block_filters,
-                kernel_size=3,
-                strides=(2, 2), padding='same',
-                use_bias=False, name='Conv')(inputs)
-    x = BatchNormalization(epsilon=1e-3, momentum=0.999, name='Conv_BN')(x)
-    x = Activation(relu6, name='Conv_Relu6')(x)
 
-    # 237,237,32 -> 237,237,16
-    x = _inverted_res_block(x, filters=16, alpha=alpha, stride=1,
-                            expansion=1, block_id=0, skip_connection=False)
-
-    #---------------------------------------------------------------#
-    # 237,237,16 -> 119,119,24
-    x = _inverted_res_block(x, filters=24, alpha=alpha, stride=2,
-                            expansion=6, block_id=1, skip_connection=False)
-    x = _inverted_res_block(x, filters=24, alpha=alpha, stride=1,
-                            expansion=6, block_id=2, skip_connection=True)
-                            
-    #---------------------------------------------------------------#
-    # 119,119,24 -> 60,60.32
-    x = _inverted_res_block(x, filters=32, alpha=alpha, stride=2,
-                            expansion=6, block_id=3, skip_connection=False)
-    x = _inverted_res_block(x, filters=32, alpha=alpha, stride=1,
-                            expansion=6, block_id=4, skip_connection=True)
-    x = _inverted_res_block(x, filters=32, alpha=alpha, stride=1,
-                            expansion=6, block_id=5, skip_connection=True)
-
-    #---------------------------------------------------------------#
-    # 60,60,32 -> 30,30.64
-    x = _inverted_res_block(x, filters=64, alpha=alpha, stride=block4_stride,
-                            expansion=6, block_id=6, skip_connection=False)
-    x = _inverted_res_block(x, filters=64, alpha=alpha, stride=1, rate=block4_dilation,
-                            expansion=6, block_id=7, skip_connection=True)
-    x = _inverted_res_block(x, filters=64, alpha=alpha, stride=1, rate=block4_dilation,
-                            expansion=6, block_id=8, skip_connection=True)
-    x = _inverted_res_block(x, filters=64, alpha=alpha, stride=1, rate=block4_dilation,
-                            expansion=6, block_id=9, skip_connection=True)
-
-    # 30,30.64 -> 30,30.96
-    x = _inverted_res_block(x, filters=96, alpha=alpha, stride=1, rate=block4_dilation,
-                            expansion=6, block_id=10, skip_connection=False)
-    x = _inverted_res_block(x, filters=96, alpha=alpha, stride=1, rate=block4_dilation,
-                            expansion=6, block_id=11, skip_connection=True)
-    x = _inverted_res_block(x, filters=96, alpha=alpha, stride=1, rate=block4_dilation,
-                            expansion=6, block_id=12, skip_connection=True)
-    # 輔助分支訓練
-    f4 = x
-
-    #---------------------------------------------------------------#
-    # 30,30.96 -> 30,30,160 -> 30,30,320
-    x = _inverted_res_block(x, filters=160, alpha=alpha, stride=1, rate=block4_dilation,
-                            expansion=6, block_id=13, skip_connection=False)
-    x = _inverted_res_block(x, filters=160, alpha=alpha, stride=1, rate=block5_dilation,
-                            expansion=6, block_id=14, skip_connection=True)
-    x = _inverted_res_block(x, filters=160, alpha=alpha, stride=1, rate=block5_dilation,
-                            expansion=6, block_id=15, skip_connection=True)
-
-    x = _inverted_res_block(x, filters=320, alpha=alpha, stride=1, rate=block5_dilation,
-                            expansion=6, block_id=16, skip_connection=False)
-    f5 = x
-    return inputs, f4, f5
+def get_mobilenet_encoder(in_channels: int, downsample_factor: int = 8) -> MobileNetV2Encoder:
+    return MobileNetV2Encoder(in_channels, downsample_factor)
