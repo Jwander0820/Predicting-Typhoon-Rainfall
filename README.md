@@ -16,14 +16,22 @@
 
 ## 版本說明
 
-master 分支使用 **PyTorch**，是持續維護的版本。原本的 TensorFlow 版本以 tag 固定保存，不再更新：
+本專案原以 TensorFlow／Keras 開發。由於 TensorFlow 已不再支援新版 Python，2026-12 起 master 分支改用 **PyTorch**，作為持續維護的版本；模型架構、資料流程、訓練與評估方式都與原版相同，隨附權重也是同一組。原本的 TensorFlow 版本以 tag 固定保存，不再更新：
 
 | tag | 內容 |
 | --- | --- |
 | [`v0.1-thesis`](https://github.com/Jwander0820/Predicting-Typhoon-Rainfall/tree/v0.1-thesis) | 碩士論文時期原始程式（TensorFlow 2.8.4，2023-03） |
 | [`v1.0-tensorflow`](https://github.com/Jwander0820/Predicting-Typhoon-Rainfall/tree/v1.0-tensorflow) | 改為 PyTorch 前最後一個 TensorFlow 版本（TensorFlow 2.9.1、Python 3.9） |
 
-要使用 TensorFlow 版本，執行 `git checkout v1.0-tensorflow`，或在 GitHub 的 Tags 頁面下載該版本壓縮檔。
+要使用 TensorFlow 版本，切換到對應 tag（或在 GitHub 的 Tags 頁面下載該版本壓縮檔），另建一個 Python 3.9 環境，再依該版本的 README 與 `requirement.txt` 安裝：
+
+```powershell
+git checkout v1.0-tensorflow   # 論文原始版本改用 v0.1-thesis
+py -3.9 -m venv .venv-tf
+.\.venv-tf\Scripts\python.exe -m pip install -r requirement.txt
+```
+
+TensorFlow 版本讀取 `.h5` 權重，PyTorch 版本讀取 `.pt` 權重，兩者不能混用；切回最新版執行 `git checkout master`。
 
 隨附的 `checkpoint/Unet3_val_min_RMSE.pt` 由 `v1.0-tensorflow` 的 `.h5` 權重直接轉換而來，沒有重新訓練。以示範資料228組比對，兩版機率最大差異 2.2e-06，逐像素預測類別只有5個像素不同（TensorFlow 端前兩名機率完全相同的平手像素）。
 
