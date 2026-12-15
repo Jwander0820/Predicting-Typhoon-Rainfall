@@ -6,7 +6,7 @@
 
 | 項目 | 值 |
 | --- | --- |
-| 權重 | `checkpoint/Unet3_val_min_RMSE.h5` |
+| 權重 | `checkpoint/Unet3_val_min_RMSE.pt`（PyTorch；原 `.h5` 保存在 tag `v1.0-tensorflow`） |
 | 模型資訊 | `checkpoint/Unet3_val_min_RMSE.metadata.json` |
 | 架構／參數 | 原nets.Unet3，2,483,173參數，權重約10MB |
 | 輸入 | 128×128×9：RD RGB、IR、RA×3、LON、LAT |
@@ -67,6 +67,12 @@ python run_realtime.py
 
 2026-11-07已在全新的Python3.9.25虛擬環境，以唯一的 `requirement.txt` 安裝依賴，後續覆核共117項測試通過。另將發布必要檔案複製至無快取、無GPU庫、無完整歷史資料的目錄，強制CPU執行預設 `run_realtime.py`，成功完成第一次邊界下載與RD／IR／RA／GI九通道推論；也確認離線示範可以載入同一份權重。該副本沒有評估文件，推論仍可完成。
 
-訓練權重內容保持原SHA256，只以原本已被Git追蹤的 `Unet3_val_min_RMSE.h5` 檔名發布；模型資訊檔一同納入版本控制。正常預測不需要重訓，也不依賴本機 `output/`。
+訓練權重內容保持原SHA256，以原本已被Git追蹤的 `Unet3_val_min_RMSE.h5` 檔名發布；模型資訊檔一同納入版本控制。正常預測不需要重訓，也不依賴本機 `output/`。
 
 覆核已補上完整影像解碼檢查，避免JPEG截斷後仍被寬鬆解碼器接受；缺權重時提示恢復隨附預訓練檔，預覽圖使用正確的預報基準名稱，RA紀錄與指標真值定義也已一致化。使用保存的實跑來源在CPU回放後，毫米CSV與原始實跑結果逐格相同（含海面遮罩）；這項回放用於程式回歸驗證，不是新的天氣預報。
+
+## 改為 PyTorch（2026-12）
+
+master 改用 PyTorch 後，權重由 `Unet3_val_min_RMSE.h5`（SHA256 `39e50615…`）以 `tools/convert_keras_h5.py` 直接轉為 `Unet3_val_min_RMSE.pt`，沒有重新訓練，模型資訊檔的 `checkpoint_sha256` 已改為新檔的值並記錄轉換來源。上面的訓練與評估數字都來自 TensorFlow 版本。
+
+轉換後以示範資料228組比對：softmax 機率最大差異 2.2e-06；3,735,552 個像素中 3,735,547 個預測類別相同，其餘5個是 TensorFlow 端前兩名機率完全相同的平手像素。示範驗證集55組逐筆RMSE有53組完全相同，另2組差異在小數第四位。TensorFlow 版本保存在 tag `v1.0-tensorflow`。
