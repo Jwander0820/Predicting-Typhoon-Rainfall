@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -18,7 +17,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="CWA live-data plugin for the existing thesis model")
     commands = parser.add_subparsers(dest="command", required=True)
     for command, description in (("predict", "Collect RD/IR/RA/GI and predict next-hour rainfall"),
-                                 ("fetch", "Download and preprocess RD/IR without loading TensorFlow")):
+                                 ("fetch", "Download and preprocess RD/IR without loading the model")):
         child = commands.add_parser(command, help=description)
         child.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT)
         child.add_argument("--max-age-minutes", type=float, default=90)
@@ -53,9 +52,6 @@ def _generate_ra(args, client, observations, directory):
 
 
 def main(argv=None) -> int:
-    # Keep native TensorFlow diagnostics out of the short user-facing result.
-    # Python exceptions and a failed manifest still report actual failures.
-    os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
     arguments = list(sys.argv[1:] if argv is None else argv)
     args = build_parser().parse_args(arguments or ["predict"])
     try:

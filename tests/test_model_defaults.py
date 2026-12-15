@@ -9,7 +9,7 @@ from typhoon_rainfall_realtime.pipeline import DEFAULT_CONFIG
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CANONICAL_CHECKPOINT = Path("checkpoint") / "Unet3_val_min_RMSE.h5"
+CANONICAL_CHECKPOINT = Path("checkpoint") / "Unet3_val_min_RMSE.pt"
 
 
 class BundledModelDefaultsTests(unittest.TestCase):
@@ -47,7 +47,7 @@ class BundledModelDefaultsTests(unittest.TestCase):
 
     def test_custom_model_keeps_explicit_user_checkpoint(self):
         config = ProjectConfig.from_json(PROJECT_ROOT / "configs" / "default.json")
-        explicit = Path("custom") / "Unet5.h5"
+        explicit = Path("custom") / "Unet5.pt"
         args = SimpleNamespace(interval=None, shift=None, model_name="Unet5", checkpoint=explicit,
                                epochs=None, batch_size=None, learning_rate=None, limit=None)
         changed = apply_overrides(config, args)
