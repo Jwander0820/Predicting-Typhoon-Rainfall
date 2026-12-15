@@ -43,7 +43,7 @@ python tools/convert_keras_h5.py old/Unet5_val_min_RMSE.h5 checkpoint/Unet5_val_
 
 ## 安裝與執行
 
-所有流程共用 **Python 3.10 以上、PyTorch 2.15** 及同一份 `requirement.txt`。2026-12 實際測過的組合：Python 3.12.3 與 Python 3.15（3.15.0b4 預覽版）各搭配 PyTorch 2.15.0，單元測試、示範預測、評估與訓練都能執行，兩者的評估結果完全相同。在專案根目錄、同一個Python環境安裝並執行：
+所有流程共用 **Python 3.10 以上、PyTorch 2.15** 及同一份 `requirement.txt`。2026-12 實際測過的組合：Python 3.12.3 與 Python 3.15.3 各搭配 PyTorch 2.15.0，單元測試、示範預測、評估與訓練都能執行，兩者的評估結果完全相同。在專案根目錄、同一個Python環境安裝並執行：
 
 ```powershell
 python -m pip install -r requirement.txt
