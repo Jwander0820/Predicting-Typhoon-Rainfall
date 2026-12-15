@@ -8,7 +8,7 @@
 最近完整小時測站雨量 → IDW RA
 同小時中點 RD／IR → 共同128×128網格
 原始 LON／LAT GI → 九通道融合
-Unet3_val_min_RMSE.h5 → 下一小時雨量分布
+Unet3_val_min_RMSE.pt → 下一小時雨量分布
 ```
 
 隨附模型為Unet3、九通道、101類，已完成訓練與歷史獨立測試。一般使用直接執行 `python run_realtime.py`，安裝只需同一份 `requirement.txt`，不需要先訓練。

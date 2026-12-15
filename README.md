@@ -57,7 +57,13 @@ python run_realtime.py
 .\.venv\Scripts\python.exe run_realtime.py
 ```
 
-CPU可以推論，GPU是可選加速；要用 NVIDIA GPU，請先依 [PyTorch 安裝頁](https://pytorch.org/get-started/locally/) 安裝對應 CUDA 版本的 torch，再安裝 `requirement.txt`。程式會自動選用 CUDA、Apple MPS 或 CPU，也可用環境變數 `TYPHOON_RAINFALL_DEVICE=cpu` 指定。請保留 `checkpoint/Unet3_val_min_RMSE.pt`、同名 `.metadata.json` 及 `database.zip`。即時流程只讀取ZIP內兩張GI圖，不需要先解壓或準備完整歷史資料。
+CPU可以推論，GPU是可選加速。`requirement.txt` 在Windows安裝的是CPU版torch；有 NVIDIA 顯示卡時改裝 `requirement-gpu.txt`，其他套件相同，只把 torch 換成 CUDA 13.2 版本（下載約2.1GB，需NVIDIA驅動支援CUDA 13.2以上，不需另裝CUDA Toolkit）：
+
+```powershell
+python -m pip install -r requirement-gpu.txt
+```
+
+其他 CUDA 版本見 [PyTorch 安裝頁](https://pytorch.org/get-started/locally/)。程式會自動選用 CUDA、Apple MPS 或 CPU，也可用環境變數 `TYPHOON_RAINFALL_DEVICE=cpu` 指定。請保留 `checkpoint/Unet3_val_min_RMSE.pt`、同名 `.metadata.json` 及 `database.zip`。即時流程只讀取ZIP內兩張GI圖，不需要先解壓或準備完整歷史資料。
 
 `run_realtime.py` 不帶參數時會取得測站雨量、產生RA、配對RD／IR、加入GI、載入權重並產生預測，不會自動訓練。預設設定為 `configs/realtime.json`；`configs/default.json` 也使用相同九通道、101類Unet3權重。
 

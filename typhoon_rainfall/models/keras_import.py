@@ -100,7 +100,14 @@ def keras_layer_entries(model: nn.Module) -> List[Entry]:
 
 def read_keras_h5(path: Path) -> Dict[str, Dict[str, np.ndarray]]:
     """Return {layer name: {weight suffix: array}} from a Keras HDF5 weights/model file."""
-    import h5py
+    try:
+        import h5py
+    except ImportError as error:
+        raise ImportError(
+            "Converting Keras .h5 weights needs h5py, which is not in requirement.txt: "
+            "python -m pip install h5py (no Python 3.15 wheel yet; use Python 3.14 or "
+            "earlier, or build it from source against the HDF5 library)."
+        ) from error
 
     layers: Dict[str, Dict[str, np.ndarray]] = {}
     with h5py.File(path, "r") as file:

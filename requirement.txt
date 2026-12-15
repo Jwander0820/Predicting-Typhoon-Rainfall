@@ -1,5 +1,5 @@
 # Python 3.10+. Tested with Python 3.12.3 and 3.15.3 on torch 2.15.0.
-# GPU: install the CUDA build of torch from https://pytorch.org/get-started/locally/ first.
+# GPU: use requirement-gpu.txt instead (same packages, CUDA 13.2 build of torch).
 torch==2.15.0
 numpy==2.5.5
 Pillow==13.0.0

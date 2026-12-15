@@ -1,0 +1,5 @@
+# NVIDIA GPU版：套件與requirement.txt相同，只把torch換成PyTorch官方CUDA 13.2版本
+# 需要NVIDIA驅動支援CUDA 13.2以上；不需另外安裝CUDA Toolkit
+--extra-index-url https://download.pytorch.org/whl/cu132
+-r requirement.txt
+torch==2.15.0+cu132

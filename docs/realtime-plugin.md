@@ -4,19 +4,19 @@
 
 ## 執行
 
-所有流程在同一個Python3.9環境使用同一份依賴：
+所有流程在同一個Python 3.10以上環境（實測3.12.3、3.15.3）使用同一份依賴：
 
 ```powershell
 python -m pip install -r requirement.txt
 python run_realtime.py
 ```
 
-也可執行 `python -m typhoon_rainfall_realtime predict`。CPU可以推論；GPU只提供可選加速，不需要另一份環境需求。
+也可執行 `python -m typhoon_rainfall_realtime predict`。CPU可以推論；GPU只提供可選加速，有NVIDIA顯示卡時改裝 `requirement-gpu.txt`（其他套件相同，只換CUDA版 `torch`）。
 
 | 項目 | 值 |
 | --- | --- |
 | 設定 | `configs/realtime.json`；`configs/default.json`亦為相同模型契約 |
-| 權重 | `checkpoint/Unet3_val_min_RMSE.h5` |
+| 權重 | `checkpoint/Unet3_val_min_RMSE.pt`（PyTorch state_dict） |
 | 模型資訊 | `checkpoint/Unet3_val_min_RMSE.metadata.json` |
 | 輸入 | 128×128×9，RD RGB／IR／RA×3／LON／LAT |
 | 輸出 | EWB01 101類，0–99及100mm以上 |
@@ -101,7 +101,7 @@ RD／IR／RA共用約119.3467–122.7600°E、21.8937–25.3086°N的128×128格
 需要研究不同設定時，另備完整歷史資料，仍在相同環境執行：
 
 ```powershell
-python train_realtime.py --dataset-root <完整歷史database目錄> --checkpoint checkpoint/Unet3_retrained.h5
+python train_realtime.py --dataset-root <完整歷史database目錄> --checkpoint checkpoint/Unet3_retrained.pt
 ```
 
 完整資料不隨Git提供，示範ZIP不能代替完整訓練集。訓練入口讀取 `N-4/t2t+1`、`train_data_rainfallmap/EWB01`、RD／IR／GI與本島遮罩，記錄時間檢查、資料指紋與最佳驗證權重。
