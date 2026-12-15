@@ -35,7 +35,7 @@ TensorFlow 版本讀取 `.h5` 權重，PyTorch 版本讀取 `.pt` 權重，兩�
 
 隨附的 `checkpoint/Unet3_val_min_RMSE.pt` 由 `v1.0-tensorflow` 的 `.h5` 權重直接轉換而來，沒有重新訓練。以示範資料228組比對，兩版機率最大差異 2.2e-06，逐像素預測類別只有5個像素不同（TensorFlow 端前兩名機率完全相同的平手像素）。
 
-舊的 Keras `.h5` 權重可用 `tools/convert_keras_h5.py` 轉成 `.pt`，只需要 `h5py`，不必安裝 TensorFlow：
+舊的 Keras `.h5` 權重可用 `tools/convert_keras_h5.py` 轉成 `.pt`，不必安裝 TensorFlow，只要另外執行 `python -m pip install h5py`（h5py 目前沒有 Python 3.15 的安裝檔，所以不放在 `requirement.txt`；3.15 需先裝好 HDF5 函式庫才能從原始碼安裝）：
 
 ```powershell
 python tools/convert_keras_h5.py old/Unet5_val_min_RMSE.h5 checkpoint/Unet5_val_min_RMSE.pt --model Unet5 --input-shape 128 128 9 --num-classes 101
@@ -43,7 +43,7 @@ python tools/convert_keras_h5.py old/Unet5_val_min_RMSE.h5 checkpoint/Unet5_val_
 
 ## 安裝與執行
 
-所有流程共用 **Python 3.10 以上（測試環境 3.12）、PyTorch 2.15** 及同一份 `requirement.txt`。在專案根目錄、同一個Python環境安裝並執行：
+所有流程共用 **Python 3.10 以上、PyTorch 2.15** 及同一份 `requirement.txt`。2026-12 實際測過的組合：Python 3.12.3 與 Python 3.15（3.15.0b4 預覽版）各搭配 PyTorch 2.15.0，單元測試、示範預測、評估與訓練都能執行，兩者的評估結果完全相同。在專案根目錄、同一個Python環境安裝並執行：
 
 ```powershell
 python -m pip install -r requirement.txt

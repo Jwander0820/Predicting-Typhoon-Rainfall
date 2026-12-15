@@ -1,4 +1,4 @@
-# Tested with Python 3.12 (Python 3.10+ required).
+# Python 3.10+. Tested with Python 3.12.3 and 3.15 (3.15.0b4) on torch 2.15.0.
 # GPU: install the CUDA build of torch from https://pytorch.org/get-started/locally/ first.
 torch==2.15.0
 numpy==2.5.5
@@ -7,5 +7,6 @@ matplotlib==3.11.2
 opencv-python==5.1.0.95
 requests==2.34.2
 pyproj==3.8.0
-# Only needed by tools/convert_keras_h5.py (old TensorFlow .h5 weights -> .pt)
-h5py==3.16.0
+# Optional: tools/convert_keras_h5.py (old TensorFlow .h5 weights -> .pt) also needs
+#   python -m pip install h5py
+# h5py has no Python 3.15 wheel yet, so it is not a required dependency.

@@ -1,5 +1,6 @@
 """PyTorch model, weight and conversion tests (no TensorFlow needed)."""
 
+import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
@@ -92,6 +93,7 @@ class ModelTests(unittest.TestCase):
                 load_state_dict(legacy)
 
 
+@unittest.skipUnless(importlib.util.find_spec("h5py"), "h5py is optional; install it to test .h5 conversion")
 class KerasConversionTests(unittest.TestCase):
     def assert_converts(self, factory):
         torch.manual_seed(0)
