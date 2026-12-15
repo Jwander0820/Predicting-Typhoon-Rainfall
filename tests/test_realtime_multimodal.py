@@ -6,8 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import h5py
 import numpy as np
+import torch
 from PIL import Image
 
 from test_realtime_pipeline import sample_images
@@ -20,19 +20,15 @@ END = datetime(2026, 11, 6, 18, tzinfo=TZ)
 
 
 def weights_file(path, channels=9, classes=101):
-    with h5py.File(path, "w") as file:
-        file.attrs["layer_names"] = ["first", "last"]
-        for name, shape in (("first", (3, 3, channels, 2)), ("last", (1, 1, 2, classes))):
-            group = file.create_group(name)
-            group.attrs["weight_names"] = ["kernel:0"]
-            group.create_dataset("kernel:0", shape=shape)
+    torch.save({"first.weight": torch.zeros(2, channels, 3, 3), "first.bias": torch.zeros(2),
+                "last.weight": torch.zeros(classes, 2, 1, 1), "last.bias": torch.zeros(classes)}, path)
 
 
 class MultimodalWorkflowTests(unittest.TestCase):
     def test_stale_training_metadata_is_rejected_before_downloading(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            checkpoint = root / "weights.h5"
+            checkpoint = root / "weights.pt"
             weights_file(checkpoint)
             checkpoint.with_suffix(".metadata.json").write_text(json.dumps({"checkpoint_sha256": "old-weights"}))
             config = root / "config.json"
@@ -43,7 +39,7 @@ class MultimodalWorkflowTests(unittest.TestCase):
 
     def test_wrong_trained_channels_are_rejected_before_downloading(self):
         with tempfile.TemporaryDirectory() as temporary:
-            checkpoint = Path(temporary) / "weights.h5"
+            checkpoint = Path(temporary) / "weights.pt"
             weights_file(checkpoint, channels=4, classes=100)
             config = Path(temporary) / "config.json"
             config.write_text(json.dumps({"data": {"use_ra": True, "use_gi": True},
@@ -88,7 +84,7 @@ class MultimodalWorkflowTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            checkpoint = root / "weights.h5"
+            checkpoint = root / "weights.pt"
             weights_file(checkpoint)
             config = root / "config.json"
             config.write_text(json.dumps({"data": {"use_ra": True, "use_gi": True},
@@ -130,7 +126,7 @@ class MultimodalWorkflowTests(unittest.TestCase):
 
     def test_checkpoint_contract_reads_channels_and_output_classes(self):
         with tempfile.TemporaryDirectory() as temporary:
-            checkpoint = Path(temporary) / "weights.h5"
+            checkpoint = Path(temporary) / "weights.pt"
             weights_file(checkpoint)
             details = validate_checkpoint(checkpoint, (128, 128, 9), 101)
             self.assertEqual(details["input_channels"], 9)

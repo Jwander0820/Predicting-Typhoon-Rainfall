@@ -13,6 +13,6 @@
     "name": "Unet3",
     "num_classes": 101,
     "checkpoint_dir": "checkpoint",
-    "checkpoint_path": "checkpoint/Unet3_val_min_RMSE.h5"
+    "checkpoint_path": "checkpoint/Unet3_val_min_RMSE.pt"
   }
 }

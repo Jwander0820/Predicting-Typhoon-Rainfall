@@ -2,7 +2,7 @@
 
 `RainfallPredictor` 是離線推論與驗證流程的核心類別。它負責依照
 設定建立模型、載入 checkpoint、把輸入影像轉成模型輸入，最後把
-softmax 輸出轉成每個像素的雨量標籤。
+輸出 logits 轉成每個像素的雨量標籤（取 argmax）。
 """
 
 from __future__ import annotations
@@ -12,12 +12,14 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
+import torch
 
 from typhoon_rainfall.config import DataConfig, ModelConfig, PredictConfig
 from typhoon_rainfall.data.contracts import DatasetPaths, InputModes, SamplePair, compute_input_shape
 from typhoon_rainfall.data.dataset import build_dataset_paths, merge_modal_arrays, merge_modalities
 from typhoon_rainfall.inference.checkpoints import resolve_checkpoint
 from typhoon_rainfall.models.factory import build_model
+from typhoon_rainfall.models.weights import load_weights, select_device, to_model_input
 from typhoon_rainfall.visualization.plotting import save_prediction_array, save_prediction_plot
 
 
@@ -44,6 +46,7 @@ class RainfallPredictor:
         self.predict_config = predict_config
         self.dataset_paths = build_dataset_paths(self.data_config)
         self.input_modes = InputModes.from_data_config(self.data_config)
+        self.device = select_device()
         self.model = self._load_model()
 
     def _load_model(self):
@@ -57,7 +60,7 @@ class RainfallPredictor:
             num_classes=self.model_config.num_classes,
         )
         # If checkpoint_path is None, resolve_checkpoint will first try
-        # checkpoint/{model_name}_val_min_RMSE.h5; missing weights raise an error.
+        # checkpoint/{model_name}_val_min_RMSE.pt; missing weights raise an error.
         checkpoint_path = resolve_checkpoint(
             checkpoint_dir=self.model_config.checkpoint_dir,
             model_name=self.model_config.name,
@@ -67,8 +70,9 @@ class RainfallPredictor:
         print(f"- model: {self.model_config.name}")
         print(f"- input_shape: {input_shape}")
         print(f"- checkpoint: {checkpoint_path}")
-        model.load_weights(str(checkpoint_path))
-        return model
+        print(f"- device: {self.device}")
+        load_weights(model, checkpoint_path)
+        return model.to(self.device).eval()
 
     def predict_dataset_pair(self, split: str, pair: SamplePair) -> np.ndarray:
         """Predict one pair listed in train/val annotation files."""
@@ -83,8 +87,11 @@ class RainfallPredictor:
 
     def predict_array(self, merged_input: np.ndarray) -> np.ndarray:
         """Run model inference on a pre-merged input array and return labels."""
-        prediction = self.model.predict(np.asarray([merged_input]), verbose=0)[0]
-        return prediction.argmax(axis=-1).reshape(self.data_config.image_size)
+        with torch.inference_mode():
+            logits = self.model(to_model_input(merged_input, self.device))
+        # argmax of logits equals argmax of the softmax probabilities.
+        labels = logits.argmax(dim=1)[0].cpu().numpy()
+        return labels.reshape(self.data_config.image_size)
 
     def predict_modal_images(self, rd_image=None, ir_image=None, ra_image=None) -> np.ndarray:
         """Predict from already-open RD/IR/RA images.

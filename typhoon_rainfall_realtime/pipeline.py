@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Dict
 
 from typhoon_rainfall.config import ProjectConfig
+from typhoon_rainfall.inference.checkpoints import preferred_checkpoint_path
 from typhoon_rainfall_realtime.cwa import CwaClient
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -94,7 +95,7 @@ def load_prediction_config(path: Path) -> ProjectConfig:
         checkpoint_dir = PROJECT_ROOT / checkpoint_dir
     checkpoint = config.model.checkpoint_path
     if checkpoint is None:
-        checkpoint = checkpoint_dir / (config.model.name + "_val_min_RMSE.h5")
+        checkpoint = preferred_checkpoint_path(checkpoint_dir, config.model.name)
     elif not checkpoint.is_absolute():
         checkpoint = PROJECT_ROOT / checkpoint
     if not checkpoint.is_file():

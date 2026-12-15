@@ -14,9 +14,36 @@
 
 隨附模型為論文概念的簡易復現示範。歷史測試RMSE與持續性預報接近，高雨量有低估；流程可執行不代表已完成現行天氣的預報能力驗收。[模型與評估摘要](docs/research/multimodal-unet3-2026-11-06.md)
 
+## 版本說明
+
+本專案原以 TensorFlow／Keras 開發。由於 TensorFlow 已不再支援新版 Python，2026-12 起 master 分支改用 **PyTorch**，作為持續維護的版本；模型架構、資料流程、訓練與評估方式都與原版相同，隨附權重也是同一組。原本的 TensorFlow 版本以 tag 固定保存，不再更新：
+
+| tag | 內容 |
+| --- | --- |
+| [`v0.1-thesis`](https://github.com/Jwander0820/Predicting-Typhoon-Rainfall/tree/v0.1-thesis) | 碩士論文時期原始程式（TensorFlow 2.8.4，2023-03） |
+| [`v1.0-tensorflow`](https://github.com/Jwander0820/Predicting-Typhoon-Rainfall/tree/v1.0-tensorflow) | 改為 PyTorch 前最後一個 TensorFlow 版本（TensorFlow 2.9.1、Python 3.9） |
+
+要使用 TensorFlow 版本，切換到對應 tag（或在 GitHub 的 Tags 頁面下載該版本壓縮檔），另建一個 Python 3.9 環境，再依該版本的 README 與 `requirement.txt` 安裝：
+
+```powershell
+git checkout v1.0-tensorflow   # 論文原始版本改用 v0.1-thesis
+py -3.9 -m venv .venv-tf
+.\.venv-tf\Scripts\python.exe -m pip install -r requirement.txt
+```
+
+TensorFlow 版本讀取 `.h5` 權重，PyTorch 版本讀取 `.pt` 權重，兩者不能混用；切回最新版執行 `git checkout master`。
+
+隨附的 `checkpoint/Unet3_val_min_RMSE.pt` 由 `v1.0-tensorflow` 的 `.h5` 權重直接轉換而來，沒有重新訓練。以示範資料228組比對，兩版機率最大差異 2.2e-06，逐像素預測類別只有5個像素不同（TensorFlow 端前兩名機率完全相同的平手像素）。
+
+舊的 Keras `.h5` 權重可用 `tools/convert_keras_h5.py` 轉成 `.pt`，不必安裝 TensorFlow，只要另外執行 `python -m pip install h5py`（h5py 目前沒有 Python 3.15 的安裝檔，所以不放在 `requirement.txt`；3.15 需先裝好 HDF5 函式庫才能從原始碼安裝）：
+
+```powershell
+python tools/convert_keras_h5.py old/Unet5_val_min_RMSE.h5 checkpoint/Unet5_val_min_RMSE.pt --model Unet5 --input-shape 128 128 9 --num-classes 101
+```
+
 ## 安裝與執行
 
-所有流程共用 **Python 3.9.x、TensorFlow 2.9.1** 及同一份 `requirement.txt`。在專案根目錄、同一個Python環境安裝並執行：
+所有流程共用 **Python 3.10 以上、PyTorch 2.15** 及同一份 `requirement.txt`。2026-12 實際測過的組合：Python 3.12.3 與 Python 3.15.3 各搭配 PyTorch 2.15.0，單元測試、示範預測、評估與訓練都能執行，兩者的評估結果完全相同。在專案根目錄、同一個Python環境安裝並執行：
 
 ```powershell
 python -m pip install -r requirement.txt
@@ -30,7 +57,7 @@ python run_realtime.py
 .\.venv\Scripts\python.exe run_realtime.py
 ```
 
-CPU可以推論，GPU是可選加速。請保留 `checkpoint/Unet3_val_min_RMSE.h5`、同名 `.metadata.json` 及 `database.zip`。即時流程只讀取ZIP內兩張GI圖，不需要先解壓或準備完整歷史資料。
+CPU可以推論，GPU是可選加速；要用 NVIDIA GPU，請先依 [PyTorch 安裝頁](https://pytorch.org/get-started/locally/) 安裝對應 CUDA 版本的 torch，再安裝 `requirement.txt`。程式會自動選用 CUDA、Apple MPS 或 CPU，也可用環境變數 `TYPHOON_RAINFALL_DEVICE=cpu` 指定。請保留 `checkpoint/Unet3_val_min_RMSE.pt`、同名 `.metadata.json` 及 `database.zip`。即時流程只讀取ZIP內兩張GI圖，不需要先解壓或準備完整歷史資料。
 
 `run_realtime.py` 不帶參數時會取得測站雨量、產生RA、配對RD／IR、加入GI、載入權重並產生預測，不會自動訓練。預設設定為 `configs/realtime.json`；`configs/default.json` 也使用相同九通道、101類Unet3權重。
 
@@ -97,7 +124,7 @@ database/
 一般使用不需要此步驟。若持有完整歷史資料，可在同一環境執行：
 
 ```powershell
-python train_realtime.py --dataset-root <完整歷史database目錄> --checkpoint checkpoint/Unet3_retrained.h5
+python train_realtime.py --dataset-root <完整歷史database目錄> --checkpoint checkpoint/Unet3_retrained.pt
 ```
 
 這個入口讀取完整資料的 `N-4/t2t+1`、`train_data_rainfallmap/EWB01`、RD／IR／GI及本島遮罩，訓練九通道、101類Unet3。完整資料不隨Git提供，示範ZIP不能代替它。範例使用不同輸出檔名，避免覆蓋固定示範權重。

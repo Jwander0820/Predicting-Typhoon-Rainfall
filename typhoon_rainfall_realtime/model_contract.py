@@ -5,25 +5,19 @@ from pathlib import Path
 
 
 def checkpoint_channels(path):
-    """Read Keras HDF5 kernels in layer order without importing TensorFlow."""
-    import h5py
+    """Read convolution weight shapes from a PyTorch state_dict checkpoint.
 
-    kernels = []
-    with h5py.File(path, "r") as file:
-        group = file["model_weights"] if "model_weights" in file else file
-        if "layer_names" not in group.attrs:
-            raise ValueError("Checkpoint is not a Keras HDF5 weights file")
-        for name in group.attrs["layer_names"]:
-            name = name.decode() if isinstance(name, bytes) else name
-            layer = group[name]
-            for weight in layer.attrs.get("weight_names", []):
-                weight = weight.decode() if isinstance(weight, bytes) else weight
-                tensor = layer[weight]
-                if len(tensor.shape) == 4 and "kernel" in weight:
-                    kernels.append(tuple(tensor.shape))
-    if not kernels or kernels[-1][:2] != (1, 1):
+    Weights are listed in module registration order, so the first convolution
+    gives the input channels and the final 1x1 classifier gives the classes.
+    Keras ``.h5`` files are rejected with a pointer to the conversion tool.
+    """
+    from typhoon_rainfall.models.weights import load_state_dict
+
+    kernels = [tuple(tensor.shape) for name, tensor in load_state_dict(path).items()
+               if name.endswith("weight") and tensor.ndim == 4]
+    if not kernels or kernels[-1][2:] != (1, 1):
         raise ValueError("Checkpoint has no supported convolutional input/output kernels")
-    return {"input_channels": kernels[0][2], "num_classes": kernels[-1][3],
+    return {"input_channels": kernels[0][1], "num_classes": kernels[-1][0],
             "convolution_layers": len(kernels), "size_bytes": Path(path).stat().st_size}
 
 

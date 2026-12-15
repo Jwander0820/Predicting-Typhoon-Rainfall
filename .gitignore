@@ -17,6 +17,7 @@
 # Model file related
 *.h5
 *.pth
+*.pt
 *.pb
 
 # Intermediate files
@@ -172,7 +173,7 @@ dmypy.json
 ## except to ignore
 !/data/*
 /checkpoint/*
-!/checkpoint/Unet3_val_min_RMSE.h5
+!/checkpoint/Unet3_val_min_RMSE.pt
 !/checkpoint/Unet3_val_min_RMSE.metadata.json
 
 # Generated outputs, live snapshots, training runs and local research archives.

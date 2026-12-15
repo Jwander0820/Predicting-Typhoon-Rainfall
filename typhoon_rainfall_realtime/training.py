@@ -22,7 +22,7 @@ from typhoon_rainfall.data.dataset import merge_modal_arrays
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATASET = PROJECT_ROOT / "output" / "4_unet-keras_模型建立" / "database"
-DEFAULT_CHECKPOINT = PROJECT_ROOT / "checkpoint" / "Unet3_val_min_RMSE.h5"
+DEFAULT_CHECKPOINT = PROJECT_ROOT / "checkpoint" / "Unet3_val_min_RMSE.pt"
 TAIPEI = timezone(timedelta(hours=8))
 NUM_CLASSES = 101
 INPUT_SHAPE = (128, 128, 9)
@@ -145,21 +145,27 @@ def validation_baselines(data: TrainingData) -> dict:
             "target_mean_mm": float(np.mean(target)), "target_maximum_mm": int(np.max(target))}
 
 
-def sparse_focal_loss(y_true, y_pred):
+def sparse_focal_loss(logits, labels):
     """Categorical focal variant: alpha=label+1, gamma=2; return per-pixel loss.
 
     This avoids allocating full one-hot training labels. It shares the thesis
     focal weighting concept, rather than claiming the identical legacy binary
-    one-vs-rest loss implementation.
+    one-vs-rest loss implementation. ``logits`` is NCHW, ``labels`` is NHW.
     """
-    import tensorflow as tf
-    labels = tf.cast(y_true, tf.int32)
-    if labels.shape.rank == y_pred.shape.rank:
-        labels = tf.squeeze(labels, axis=-1)
-    probabilities = tf.cast(y_pred, tf.float32)
-    probabilities = tf.clip_by_value(probabilities, 1e-7, 1.0 - 1e-7)
-    chosen = tf.gather(probabilities, labels, axis=-1, batch_dims=3)
-    return -(tf.cast(labels, tf.float32) + 1.0) * tf.square(1.0 - chosen) * tf.math.log(chosen)
+    import torch
+    labels = labels.long()
+    probabilities = torch.softmax(logits.float(), dim=1).clamp(1e-7, 1.0 - 1e-7)
+    chosen = probabilities.gather(1, labels.unsqueeze(1)).squeeze(1)
+    return -(labels.float() + 1.0) * (1.0 - chosen) ** 2 * torch.log(chosen)
+
+
+def sparse_ce_loss(logits, labels):
+    """Per-pixel sparse categorical cross-entropy (Keras clips at 1e-7)."""
+    import torch
+    labels = labels.long()
+    probabilities = torch.softmax(logits.float(), dim=1).clamp(1e-7, 1.0 - 1e-7)
+    chosen = probabilities.gather(1, labels.unsqueeze(1)).squeeze(1)
+    return -torch.log(chosen)
 
 
 def train_model(*, dataset_root=DEFAULT_DATASET, checkpoint=DEFAULT_CHECKPOINT,
@@ -167,10 +173,11 @@ def train_model(*, dataset_root=DEFAULT_DATASET, checkpoint=DEFAULT_CHECKPOINT,
                 patience=8, seed=42, threads=4, loss="sparse_focal",
                 limit_train=None, limit_val=None, overwrite=False) -> Path:
     """Train real nine-channel Unet3 and save best validation-RMSE weights."""
-    from typhoon_rainfall_realtime.runtime import configure_runtime
-    configure_runtime()
-    import tensorflow as tf
+    import random
+
+    import torch
     from nets.unet import Unet3
+    from typhoon_rainfall.models.weights import save_weights, select_device
 
     if epochs < 1 or batch_size < 1 or patience < 1 or threads < 1:
         raise ValueError("epochs, batch-size, patience and threads must be positive")
@@ -181,14 +188,11 @@ def train_model(*, dataset_root=DEFAULT_DATASET, checkpoint=DEFAULT_CHECKPOINT,
     checkpoint = Path(checkpoint).resolve()
     if checkpoint.exists() and not overwrite:
         raise FileExistsError("Checkpoint already exists; choose another path or explicitly pass --overwrite")
-    try:
-        tf.config.threading.set_intra_op_parallelism_threads(threads)
-        tf.config.threading.set_inter_op_parallelism_threads(min(threads, 2))
-    except RuntimeError:
-        pass  # A caller may already have initialized TensorFlow.
-    for device in tf.config.list_physical_devices("GPU"):
-        tf.config.experimental.set_memory_growth(device, True)
-    tf.keras.utils.set_random_seed(seed)
+    torch.set_num_threads(threads)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    device = select_device()
     data = load_training_data(dataset_root, limit_train=limit_train, limit_val=limit_val)
     output_root = Path(output_root or PROJECT_ROOT / "output" / "realtime-training")
     directory = output_root.resolve() / datetime.now(TAIPEI).strftime("%Y%m%d_%H%M%S_%f")
@@ -208,73 +212,85 @@ def train_model(*, dataset_root=DEFAULT_DATASET, checkpoint=DEFAULT_CHECKPOINT,
                            "threads": threads, "patience": patience,
                            "mask": "Loss and validation RMSE evaluated on historical mainland mask"},
               "baselines": validation_baselines(data), "history": [],
-              "tensorflow_version": tf.__version__,
-              "devices": [device.name for device in tf.config.list_physical_devices()]}
+              "torch_version": torch.__version__,
+              "devices": [str(device)]}
 
     def write_report():
         (directory / "training.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
     write_report()
-    mask_weights = data.land_mask.astype(np.float32) / np.mean(data.land_mask)
-    dataset = tf.data.Dataset.from_tensor_slices((data.train_inputs, data.train_targets))
-    dataset = dataset.shuffle(len(data.train_targets), seed=seed, reshuffle_each_iteration=True)
-    dataset = dataset.map(lambda x, y: (x, y, mask_weights), num_parallel_calls=1)
-    dataset = dataset.batch(batch_size).prefetch(1)
-    options = tf.data.Options()
-    options.threading.private_threadpool_size = min(threads, 2)
-    dataset = dataset.with_options(options)
-    model = Unet3(INPUT_SHAPE, NUM_CLASSES)
-    report["parameters"] = model.count_params()
-    objective = sparse_focal_loss if loss == "sparse_focal" else "sparse_categorical_crossentropy"
-    model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=learning_rate), loss=objective)
+    mask_weights = torch.from_numpy(data.land_mask.astype(np.float32) / np.mean(data.land_mask)).to(device)
+    train_inputs = torch.from_numpy(np.ascontiguousarray(data.train_inputs.transpose(0, 3, 1, 2)))
+    train_targets = torch.from_numpy(data.train_targets.astype(np.int64))
+    val_inputs = torch.from_numpy(np.ascontiguousarray(data.val_inputs.transpose(0, 3, 1, 2)))
+    model = Unet3(INPUT_SHAPE, NUM_CLASSES).to(device)
+    report["parameters"] = sum(parameter.numel() for parameter in model.parameters())
+    objective = sparse_focal_loss if loss == "sparse_focal" else sparse_ce_loss
+    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate, eps=1e-7)
+    shuffle = torch.Generator().manual_seed(seed)
 
-    class ValidationCheckpoint(tf.keras.callbacks.Callback):
-        best = float("inf")
-        wait = 0
-
-        def on_epoch_end(self, epoch, logs=None):
-            squared_error = 0.0
-            count = 0
-            nonzero = 0
-            max_label = 0
-            for first in range(0, len(data.val_inputs), batch_size):
-                inputs = data.val_inputs[first:first + batch_size]
-                probabilities = self.model(inputs, training=False).numpy()
-                if not np.all(np.isfinite(probabilities)):
+    def validate():
+        model.eval()
+        squared_error = 0.0
+        count = 0
+        nonzero = 0
+        max_label = 0
+        with torch.inference_mode():
+            for first in range(0, len(val_inputs), batch_size):
+                logits = model(val_inputs[first:first + batch_size].to(device))
+                if not torch.isfinite(logits).all():
                     raise ValueError("Non-finite validation probabilities")
-                prediction = probabilities.argmax(axis=-1)[:, data.land_mask]
+                prediction = logits.argmax(dim=1).cpu().numpy()[:, data.land_mask]
                 truth = data.val_targets[first:first + batch_size, data.land_mask]
                 squared_error += float(np.sum((prediction.astype(np.float64) - truth) ** 2))
                 count += prediction.size
                 nonzero += int(np.count_nonzero(prediction))
                 max_label = max(max_label, int(np.max(prediction)))
-            rmse = float(np.sqrt(squared_error / count))
-            item = {"epoch": epoch + 1, "loss": float(logs.get("loss", 0)),
+        return float(np.sqrt(squared_error / count)), nonzero, count, max_label
+
+    print("Training Unet3: " + str(len(data.train_inputs)) + " train / "
+          + str(len(data.val_inputs)) + " held-out validation pairs; 128x128x9 -> 101 classes", flush=True)
+    try:
+        best = float("inf")
+        wait = 0
+        for epoch in range(epochs):
+            model.train()
+            total_loss = 0.0
+            seen = 0
+            order = torch.randperm(len(train_targets), generator=shuffle)
+            for first in range(0, len(order), batch_size):
+                index = order[first:first + batch_size]
+                inputs = train_inputs[index].to(device)
+                targets = train_targets[index].to(device)
+                # Keras sample_weight + SUM_OVER_BATCH_SIZE: mean of weighted per-pixel loss.
+                batch_loss = (objective(model(inputs), targets) * mask_weights).mean()
+                if not torch.isfinite(batch_loss):
+                    raise ValueError("Non-finite training loss")
+                optimizer.zero_grad()
+                batch_loss.backward()
+                optimizer.step()
+                total_loss += float(batch_loss.detach()) * len(index)
+                seen += len(index)
+            rmse, nonzero, count, max_label = validate()
+            item = {"epoch": epoch + 1, "loss": total_loss / seen,
                     "val_land_rmse": rmse, "val_nonzero_pixels": nonzero,
                     "val_maximum_label": max_label}
             if not np.isfinite(item["loss"]):
                 raise ValueError("Non-finite training loss")
             report["history"].append(item)
-            print(f"epoch {epoch + 1}: val_land_rmse={rmse:.6f}, "
+            print(f"epoch {epoch + 1}: loss={item['loss']:.6f}, val_land_rmse={rmse:.6f}, "
                   f"nonzero={nonzero}/{count}, maximum={max_label}", flush=True)
-            if rmse < self.best:
-                self.best, self.wait = rmse, 0
-                temporary = checkpoint.with_name(checkpoint.stem + ".pending.h5")
-                self.model.save_weights(str(temporary))
-                temporary.replace(checkpoint)
+            if rmse < best:
+                best, wait = rmse, 0
+                save_weights(model, checkpoint)
                 report["best"] = item.copy()
+                write_report()
             else:
-                self.wait += 1
-                if self.wait >= patience:
-                    self.model.stop_training = True
-            write_report()
-
-    print("Training Unet3: " + str(len(data.train_inputs)) + " train / "
-          + str(len(data.val_inputs)) + " held-out validation pairs; 128x128x9 -> 101 classes", flush=True)
-    try:
-        model.fit(dataset, epochs=epochs,
-                  callbacks=[tf.keras.callbacks.TerminateOnNaN(), ValidationCheckpoint()], verbose=2)
+                wait += 1
+                write_report()
+                if wait >= patience:
+                    break
         if not checkpoint.is_file() or "best" not in report:
             raise ValueError("Training did not produce a valid checkpoint")
         report.update(status="completed", finished_at=datetime.now(TAIPEI).isoformat(),

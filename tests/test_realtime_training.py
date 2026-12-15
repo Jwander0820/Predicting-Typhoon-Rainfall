@@ -5,7 +5,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from typhoon_rainfall_realtime.training import load_training_data, validation_baselines
+from typhoon_rainfall_realtime.model_contract import validate_checkpoint
+from typhoon_rainfall_realtime.training import load_training_data, train_model, validation_baselines
 
 
 class MultimodalTrainingDataTests(unittest.TestCase):
@@ -83,6 +84,23 @@ class MultimodalTrainingDataTests(unittest.TestCase):
             self.assertEqual(len(data.train_inputs), 1)
             self.assertEqual(data.provenance["calendar_overflow_filenames"], ["201909310030.png"])
             self.assertTrue((root / "train_data_rainfallmap/EWB01/train/201909310030.png").is_file())
+
+    def test_one_epoch_writes_pytorch_checkpoint_report_and_metadata(self):
+        import json
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            checkpoint = root / "weights" / "Unet3_val_min_RMSE.pt"
+            directory = train_model(dataset_root=root, checkpoint=checkpoint, output_root=root / "runs",
+                                    epochs=1, batch_size=1, threads=1)
+            report = json.loads((directory / "training.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["status"], "completed")
+            self.assertIn("torch_version", report)
+            self.assertEqual(report["parameters"], 2483173)
+            metadata = json.loads(checkpoint.with_suffix(".metadata.json").read_text(encoding="utf-8"))
+            self.assertEqual(validate_checkpoint(checkpoint, (128, 128, 9), 101)["sha256"],
+                             metadata["checkpoint_sha256"])
+            self.assertFalse(any(checkpoint.parent.glob("*.pending*")))
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@
 - model.name: `Unet3`
 - model.num_classes: `101`
 - data input modes: `RD + IR + RA + GI`，共九通道
-- checkpoint: `checkpoint/Unet3_val_min_RMSE.h5`
+- checkpoint: `checkpoint/Unet3_val_min_RMSE.pt`
 
 執行時 console 會印出 Run context 與 Model loading，可用來確認
 本次到底調用了哪個模型、checkpoint、資料 split 與輸出位置。

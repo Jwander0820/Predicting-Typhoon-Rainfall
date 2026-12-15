@@ -1,193 +1,83 @@
-import numpy as np
-from tensorflow.keras.layers import *
-from tensorflow.keras.models import *
+"""Unet family used in the thesis (PyTorch).
 
-from nets.vgg16 import VGG16
+模型輸入為 NCHW 張量，輸出為每個像素各類別的 logits（未經 softmax）。
+需要機率時請自行 ``torch.softmax(output, dim=1)``；推論只取 argmax，
+與 Keras 版本 softmax 後 argmax 的結果相同。
 
+解碼器卷積的建立順序與 Keras 版本一致（conv2d、conv2d_1、...），
+權重轉換工具依此順序對應。
+"""
 
-def Unet5(input_shape=(256,256,3), num_classes=21):   #原始論文版本
-    inputs = Input(input_shape)
-    #-------------------------------#
-    #   獲取五個有效特徵層    #本研究案例
-    #   feat1   512,512,64     #128
-    #   feat2   256,256,128   #64
-    #   feat3   128,128,256   #32
-    #   feat4   64,64,512       #16
-    #   feat5   32,32,512       #8
-    #   feat6   16,16,1024       #4      #自己新增的 
-    #-------------------------------#
-    feat1, feat2, feat3, feat4, feat5, feat6 = VGG16(inputs) 
-      
-    channels = [64, 128, 256, 512]
+from __future__ import annotations
 
-    # 32, 32, 512 -> 64, 64, 512
-    P5_up = UpSampling2D(size=(2, 2))(feat5)
-    #P5_up = Conv2DTranspose(channels[3],kernel_size=(2,2),strides=(2, 2))(feat5)
-    #轉置卷積示意! 以相同格式即可，轉置卷積相對效果不錯!可以完全取代上取樣，只是圖像上表現略為增加噪點，平滑度下降，但是這算轉置卷積通病，可以透過雙線性插值做平滑效果。
-    # 64, 64, 512 + 64, 64, 512 -> 64, 64, 1024
-    P4 = Concatenate(axis=3)([feat4, P5_up])
-    # 64, 64, 1024 -> 64, 64, 512
-    #P4 = BatchNormalization()(P4)   #BatchNormalization實驗性使用批次正規化
-    #使用心得，單一輸入RA略有提升，但是在多輸入中感覺變得破碎化了(太多變數影響?)，所以後來捨棄使用
-    P4 = Conv2D(channels[3], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P4)
-    P4 = Conv2D(channels[3], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P4)
-    P4 = Dropout(0.5)(P4)
-    # 64, 64, 512 -> 128, 128, 512
-    P4_up = UpSampling2D(size=(2, 2))(P4)
-    # 128, 128, 256 + 128, 128, 512 -> 128, 128, 768
-    P3 = Concatenate(axis=3)([feat3, P4_up])
-    # 128, 128, 768 -> 128, 128, 256
-    #P3 = BatchNormalization()(P3)
-    P3 = Conv2D(channels[2], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P3)
-    P3 = Conv2D(channels[2], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P3)
+from typing import Sequence
 
-    # 128, 128, 256 -> 256, 256, 256
-    P3_up = UpSampling2D(size=(2, 2))(P3)
-    # 256, 256, 256 + 256, 256, 128 -> 256, 256, 384
-    P2 = Concatenate(axis=3)([feat2, P3_up])
-    # 256, 256, 384 -> 256, 256, 128
-    #P2 = BatchNormalization()(P2)
-    P2 = Conv2D(channels[1], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P2)
-    P2 = Conv2D(channels[1], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P2)
+import torch
+from torch import nn
+from torch.nn import functional as F
 
-    # 256, 256, 128 -> 512, 512, 128
-    P2_up = UpSampling2D(size=(2, 2))(P2)
-    # 512, 512, 128 + 512, 512, 64 -> 512, 512, 192
-    P1 = Concatenate(axis=3)([feat1, P2_up])
-    # 512, 512, 192 -> 512, 512, 64
-    #P1 = BatchNormalization()(P1)
-    P1 = Conv2D(channels[0], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P1)
-    P1 = Conv2D(channels[0], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P1)
-
-    # 512, 512, 64 -> 512, 512, num_classes
-    P1 = Conv2D(num_classes, 1, activation="softmax")(P1)
-
-    model = Model(inputs=inputs, outputs=P1)
-    return model
-
-def Unet3(input_shape=(256,256,3), num_classes=21):
-    inputs = Input(input_shape)
-    feat1, feat2, feat3, feat4, feat5, feat6  = VGG16(inputs) 
-      
-    channels = [64, 128, 256, 512]
-    
-    # 128, 128, 256 -> 256, 256, 256
-    P3_up = UpSampling2D(size=(2, 2))(feat3)
-    # 256, 256, 256 + 256, 256, 128 -> 256, 256, 384
-    P2 = Concatenate(axis=3)([feat2, P3_up])
-    # 256, 256, 384 -> 256, 256, 128
-    P2 = Conv2D(channels[1], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P2)
-    P2 = Conv2D(channels[1], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P2)
-    P2 = Dropout(0.5)(P2)
-    # 256, 256, 128 -> 512, 512, 128
-    P2_up = UpSampling2D(size=(2, 2))(P2)
-    # 512, 512, 128 + 512, 512, 64 -> 512, 512, 192
-    P1 = Concatenate(axis=3)([feat1, P2_up])
-    # 512, 512, 192 -> 512, 512, 64
-    P1 = Conv2D(channels[0], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P1)
-    P1 = Conv2D(channels[0], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P1)
-
-    # 512, 512, 64 -> 512, 512, num_classes
-    P1 = Conv2D(num_classes, 1, activation="softmax")(P1)
-
-    model = Model(inputs=inputs, outputs=P1)
-    return model
+from nets.layers import Conv2dSame
+from nets.vgg16 import FEATURE_CHANNELS, VGG16Encoder
 
 
-def Unet4(input_shape=(256,256,3), num_classes=21):
-    inputs = Input(input_shape)
-    feat1, feat2, feat3, feat4, feat5, feat6  = VGG16(inputs) 
-      
-    channels = [64, 128, 256, 512]
-    
-    # 64, 64, 512 -> 128, 128, 512
-    P4_up = UpSampling2D(size=(2, 2))(feat4)
-    # 128, 128, 256 + 128, 128, 512 -> 128, 128, 768
-    P3 = Concatenate(axis=3)([feat3, P4_up])
-    # 128, 128, 768 -> 128, 128, 256
-    P3 = Conv2D(channels[2], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P3)
-    P3 = Conv2D(channels[2], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P3)
-    P3 = Dropout(0.5)(P3)
-    # 128, 128, 256 -> 256, 256, 256
-    P3_up = UpSampling2D(size=(2, 2))(P3)
-    # 256, 256, 256 + 256, 256, 128 -> 256, 256, 384
-    P2 = Concatenate(axis=3)([feat2, P3_up])
-    # 256, 256, 384 -> 256, 256, 128
-    P2 = Conv2D(channels[1], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P2)
-    P2 = Conv2D(channels[1], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P2)
+class UNet(nn.Module):
+    """VGG16 encoder + Unet decoder.
 
-    # 256, 256, 128 -> 512, 512, 128
-    P2_up = UpSampling2D(size=(2, 2))(P2)
-    # 512, 512, 128 + 512, 512, 64 -> 512, 512, 192
-    P1 = Concatenate(axis=3)([feat1, P2_up])
-    # 512, 512, 192 -> 512, 512, 64
-    P1 = Conv2D(channels[0], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P1)
-    P1 = Conv2D(channels[0], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P1)
+    ``decoder_channels`` lists the decoder stage widths from deepest to
+    shallowest. Each stage upsamples (nearest, x2), concatenates the skip
+    feature first and the upsampled tensor second (same as Keras
+    ``Concatenate(axis=3)([feat, up])``), then applies two 3x3 ReLU convs.
+    Dropout(0.5) follows the first (deepest) stage, as in the original code.
+    """
 
-    # 512, 512, 64 -> 512, 512, num_classes
-    P1 = Conv2D(num_classes, 1, activation="softmax")(P1)
+    def __init__(self, in_channels: int, num_classes: int, decoder_channels: Sequence[int]) -> None:
+        super().__init__()
+        depth = len(decoder_channels) + 1
+        self.encoder = VGG16Encoder(in_channels, depth)
+        self.decoder = nn.ModuleList()
+        below = FEATURE_CHANNELS[depth - 1]
+        for stage, out_channels in enumerate(decoder_channels):
+            skip = FEATURE_CHANNELS[depth - 2 - stage]
+            self.decoder.append(nn.ModuleList([
+                Conv2dSame(skip + below, out_channels, 3, initializer="he_normal"),
+                Conv2dSame(out_channels, out_channels, 3, initializer="he_normal"),
+            ]))
+            below = out_channels
+        self.dropout = nn.Dropout(0.5)
+        self.classifier = Conv2dSame(below, num_classes, 1)
+        self.in_channels = in_channels
+        self.num_classes = num_classes
 
-    model = Model(inputs=inputs, outputs=P1)
-    return model
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        features = self.encoder(x)
+        x = features[-1]
+        for stage, (first, second) in enumerate(self.decoder):
+            skip = features[-2 - stage]
+            x = F.interpolate(x, scale_factor=2, mode="nearest")
+            x = torch.cat([skip, x], dim=1)
+            x = F.relu(first(x))
+            x = F.relu(second(x))
+            if stage == 0:
+                x = self.dropout(x)
+        return self.classifier(x)
 
 
-def Unet6(input_shape=(256,256,3), num_classes=21):
-    inputs = Input(input_shape) #完整版約254MB
-    #-------------------------------#
-    #   獲取五個有效特徵層    #本研究案例
-    #   feat1   512,512,64     #128
-    #   feat2   256,256,128   #64
-    #   feat3   128,128,256   #32
-    #   feat4   64,64,512       #16
-    #   feat5   32,32,512       #8
-    #   feat6   16,16,1024       #4      #自己新增的 
-    #-------------------------------#
-    feat1, feat2, feat3, feat4, feat5, feat6 = VGG16(inputs) 
-      
-    channels = [64, 128, 256, 512, 1024]
-    
-    # 16, 16, 1024 -> 32, 32, 1024
-    P6_up = UpSampling2D(size=(2, 2))(feat6)
-    # 32, 32, 1024 + 32, 32, 512 -> 32, 32, 1536
-    P5 = Concatenate(axis=3)([feat5, P6_up])
-    # 32, 32, 1536 -> 64, 64, 1024
-    P5 = Conv2D(channels[4], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P5)
-    P5 = Conv2D(channels[4], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P5)
-    P5 = Dropout(0.5)(P5)
-    # 32, 32, 512 -> 64, 64, 512
-    P5_up = UpSampling2D(size=(2, 2))(P5)
-    # 64, 64, 512 + 64, 64, 512 -> 64, 64, 1024
-    P4 = Concatenate(axis=3)([feat4, P5_up])
-    # 64, 64, 1024 -> 64, 64, 512
-    P4 = Conv2D(channels[3], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P4)
-    P4 = Conv2D(channels[3], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P4)
-    
-    # 64, 64, 512 -> 128, 128, 512
-    P4_up = UpSampling2D(size=(2, 2))(P4)
-    # 128, 128, 256 + 128, 128, 512 -> 128, 128, 768
-    P3 = Concatenate(axis=3)([feat3, P4_up])
-    # 128, 128, 768 -> 128, 128, 256
-    P3 = Conv2D(channels[2], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P3)
-    P3 = Conv2D(channels[2], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P3)
+def _channels(input_shape: Sequence[int]) -> int:
+    """Input shapes stay in the historical (height, width, channels) order."""
+    return int(input_shape[-1])
 
-    # 128, 128, 256 -> 256, 256, 256
-    P3_up = UpSampling2D(size=(2, 2))(P3)
-    # 256, 256, 256 + 256, 256, 128 -> 256, 256, 384
-    P2 = Concatenate(axis=3)([feat2, P3_up])
-    # 256, 256, 384 -> 256, 256, 128
-    P2 = Conv2D(channels[1], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P2)
-    P2 = Conv2D(channels[1], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P2)
 
-    # 256, 256, 128 -> 512, 512, 128
-    P2_up = UpSampling2D(size=(2, 2))(P2)
-    # 512, 512, 128 + 512, 512, 64 -> 512, 512, 192
-    P1 = Concatenate(axis=3)([feat1, P2_up])
-    # 512, 512, 192 -> 512, 512, 64
-    P1 = Conv2D(channels[0], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P1)
-    P1 = Conv2D(channels[0], 3, activation='relu', padding='same', kernel_initializer='he_normal')(P1)
+def Unet5(input_shape=(256, 256, 3), num_classes=21):   # 原始論文版本
+    return UNet(_channels(input_shape), num_classes, (512, 256, 128, 64))
 
-    # 512, 512, 64 -> 512, 512, num_classes
-    P1 = Conv2D(num_classes, 1, activation="softmax")(P1)
 
-    model = Model(inputs=inputs, outputs=P1)
-    return model
+def Unet3(input_shape=(256, 256, 3), num_classes=21):
+    return UNet(_channels(input_shape), num_classes, (128, 64))
+
+
+def Unet4(input_shape=(256, 256, 3), num_classes=21):
+    return UNet(_channels(input_shape), num_classes, (256, 128, 64))
+
+
+def Unet6(input_shape=(256, 256, 3), num_classes=21):   # 完整版約254MB
+    return UNet(_channels(input_shape), num_classes, (1024, 512, 256, 128, 64))

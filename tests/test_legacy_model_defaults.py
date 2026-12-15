@@ -27,12 +27,12 @@ class LegacyModelDefaultsTests(unittest.TestCase):
         ):
             with self.subTest(constructor=constructor.__name__), patch(target) as predictor:
                 constructor(RD=False, IR=False, RA=True, GI=False,
-                            num_classes=18, **{path_argument: "custom/ra-only.h5"})
+                            num_classes=18, **{path_argument: "custom/ra-only.pt"})
                 data, model, _ = predictor.call_args.args
                 shape = compute_input_shape(data.image_size, InputModes.from_data_config(data))
                 self.assertEqual(shape, (128, 128, 3))
                 self.assertEqual(model.num_classes, 18)
-                self.assertEqual(model.checkpoint_path, Path("custom/ra-only.h5"))
+                self.assertEqual(model.checkpoint_path, Path("custom/ra-only.pt"))
 
 
 if __name__ == "__main__":

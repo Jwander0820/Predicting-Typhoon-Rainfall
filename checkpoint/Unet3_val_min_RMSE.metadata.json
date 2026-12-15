@@ -31,7 +31,7 @@
   "label_encoding": "EWB01 integer millimeters, labels 0..100; class100 means >=100mm",
   "GI_encoding": "Original 128x128 lon.png/lat.png grayscale values divided by255",
   "time_basis": "Source filenames are hourly midpoint; target is next hourly midpoint",
-  "checkpoint_sha256": "39e506158bc8a4d344244561dfde0dc185347661b10b437c82d2d276ac323fc8",
+  "checkpoint_sha256": "b58bd9b3455111ae0e0fe1acd719b5a647e1e1e03a000854329df5deb26a6bf1",
   "training_report": "docs/research/multimodal-unet3-2026-11-06.md",
   "validation": {
     "epoch": 13,
@@ -100,5 +100,13 @@
     "mae_mm": 2.051795990644142,
     "persistence_rmse_mm": 4.75435844066931,
     "note": "Near persistence on test RMSE, underestimates high rainfall; current-weather forecast skill not verified."
+  },
+  "checkpoint_format": "PyTorch state_dict (.pt), NCHW input, logits output",
+  "conversion": {
+    "source": "checkpoint/Unet3_val_min_RMSE.h5 (Keras HDF5, TensorFlow 2.9.1)",
+    "source_sha256": "39e506158bc8a4d344244561dfde0dc185347661b10b437c82d2d276ac323fc8",
+    "source_git_tag": "v1.0-tensorflow",
+    "tool": "tools/convert_keras_h5.py (h5py only; weights copied, no retraining)",
+    "parity": "228 demo database pairs: max softmax difference 2.2e-06; argmax identical on 3,735,547 of 3,735,552 pixels, the other 5 are exact float32 ties in TensorFlow"
   }
 }

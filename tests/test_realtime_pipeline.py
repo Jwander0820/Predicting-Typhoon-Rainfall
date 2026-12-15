@@ -99,7 +99,7 @@ class PipelineTests(unittest.TestCase):
             path.write_text(json.dumps({"data": {"use_ra": True}, "model": {"num_classes": 100}}))
             with self.assertRaisesRegex(ValueError, "101-class"):
                 load_prediction_config(path)
-            (Path(temporary) / "OtherModel.h5").touch()
+            (Path(temporary) / "OtherModel.pt").touch()
             path.write_text(json.dumps({"model": {"name": "Unet3", "checkpoint_dir": temporary}}))
             with self.assertRaises(FileNotFoundError):
                 load_prediction_config(path)
@@ -107,7 +107,7 @@ class PipelineTests(unittest.TestCase):
     def test_missing_bundled_weights_requests_restore_instead_of_training(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "config.json"
-            missing = Path(temporary) / "Unet3_val_min_RMSE.h5"
+            missing = Path(temporary) / "Unet3_val_min_RMSE.pt"
             path.write_text(json.dumps({"model": {"checkpoint_path": str(missing)}}))
             with self.assertRaises(FileNotFoundError) as error:
                 load_prediction_config(path)
